@@ -39,7 +39,8 @@
     <div class="card">
       <h2>1. 판매본 업로드</h2>
       <div style="font-size:13px;color:#4b5563">판매본 HTML 파일을 선택하면 압축·분할해 올립니다. 구매자는 다음 접속부터 새 버전을 받습니다.</div>
-      <div class="row"><input type="file" id="file" accept=".html,text/html"><button id="upBtn">업로드</button></div>
+      <div class="row"><input type="file" id="file" accept=".html,.part1,.part2,.part3,.part4,.gz,text/html" multiple><button id="upBtn">업로드</button><button class="g" id="clrBtn">선택 초기화</button></div>
+      <div style="font-size:12px;color:#6b7280" id="picked"></div>
       <div class="bar" id="upBar" style="display:none"><i id="upBarI"></i></div>
       <div class="msg" id="upMsg"></div>
       <div style="font-size:13px;margin-top:8px" id="curVer"></div>
@@ -98,13 +99,28 @@ async function loadVer() {
   } catch (e) { $('curVer').textContent = '버전 조회 실패: ' + (e.code || e.message); }
 }
 
+const picked = new Map();
+const showPicked = () => { $('picked').textContent = picked.size ? '선택됨: ' + [...picked.keys()].join(', ') : ''; };
+$('file').onchange = () => { for (const f of $('file').files) picked.set(f.name, f); showPicked(); };
+$('clrBtn').onclick = () => { picked.clear(); $('file').value = ''; showPicked(); };
+
 $('upBtn').onclick = async () => {
-  const f = $('file').files[0];
-  if (!f) return say('upMsg', 'HTML 파일을 선택해 주세요.', true);
+  const files = [...picked.values()];
+  if (!files.length) return say('upMsg', 'HTML 파일을 선택해 주세요.', true);
   $('upBtn').disabled = true; $('upBar').style.display = 'block';
   try {
-    say('upMsg', '압축 중…');
-    const gz = new Uint8Array(await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    let gz, rawSize;
+    const parts = files.filter(f => /\.gz\.part\d+$/.test(f.name)).sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (parts.length && parts.length === files.length) {            // 미리 압축·분할된 파일(.gz.part1, .part2 …)
+      say('upMsg', '분할 파일 합치는 중…');
+      gz = new Uint8Array(await new Blob(parts).arrayBuffer());
+      rawSize = new Uint8Array(gz.slice(-4)).reduce((a, b, i) => a + b * 2 ** (8 * i), 0); // gzip 끝 4바이트(원본 크기)
+    } else if (files.length === 1) {
+      const f = files[0]; rawSize = f.size;
+      say('upMsg', '압축 중…');
+      gz = new Uint8Array(await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    } else { throw new Error('HTML 파일 1개 또는 .gz.part 파일 묶음만 올릴 수 있습니다.'); }
+    const f = { size: rawSize };
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', gz))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
     const CH = 900 * 1000, n = Math.ceil(gz.length / CH);
     say('upMsg', `원본 ${(f.size/1e6).toFixed(1)}MB → 압축 ${(gz.length/1e6).toFixed(1)}MB, ${n}조각. 기존 조각 정리 중…`);
