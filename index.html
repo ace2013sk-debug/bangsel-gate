@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>뱅셀 가계부 에이전트 · 로그인</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:linear-gradient(135deg,#eef2ff,#fdf2f8);font-family:"Pretendard","Malgun Gothic",sans-serif;color:#1f2937}
+  .card{width:min(92vw,420px);background:#fff;border:3px solid #111;border-radius:18px;box-shadow:6px 6px 0 #111;padding:28px}
+  h1{font-size:20px;margin:0 0 6px} p{margin:0 0 16px;font-size:14px;line-height:1.55;color:#4b5563}
+  button,input{width:100%;font:inherit;padding:12px 14px;border-radius:10px;border:2px solid #111;margin-top:10px}
+  button{background:#facc15;font-weight:700;cursor:pointer} button.sub{background:#fff}
+  button:disabled{opacity:.5;cursor:wait} input{background:#fff}
+  .msg{margin-top:14px;font-size:13px;min-height:18px;color:#b91c1c;white-space:pre-line}
+  .msg.ok{color:#047857} .bar{height:8px;border:2px solid #111;border-radius:6px;margin-top:14px;overflow:hidden;display:none}
+  .bar i{display:block;height:100%;width:0;background:#4f46e5;transition:width .2s}
+  .small{font-size:12px;color:#6b7280;margin-top:16px}
+  hr{border:0;border-top:1px dashed #9ca3af;margin:16px 0 4px}
+</style>
+</head>
+<body>
+<div class="card" id="card">
+  <h1>뱅셀 가계부 에이전트</h1>
+  <p>구매하신 계정(이메일)으로 로그인해 주세요. 구매 확인 후 등록된 이메일만 이용할 수 있습니다.</p>
+  <div id="login">
+    <button id="gBtn">Google 계정으로 로그인</button>
+    <hr>
+    <input id="emailIn" type="email" placeholder="이메일 주소 (네이버·다음 등 모든 이메일)" autocomplete="email">
+    <input id="pwIn" type="password" placeholder="비밀번호 (6자 이상)" autocomplete="current-password">
+    <button id="lBtn" class="sub">이메일로 로그인</button>
+    <button id="sBtn" class="sub">처음이세요? 가입하고 인증 메일 받기</button>
+    <button id="rBtn" class="sub">비밀번호 재설정 메일 받기</button>
+  </div>
+  <div class="bar" id="bar"><i id="barI"></i></div>
+  <div class="msg" id="msg"></div>
+  <div class="small">© 나나랜드 · 무단 복제·배포·수정·재판매 금지<br>계정 공유가 확인되면 이용이 중단될 수 있습니다.</div>
+</div>
+
+<script type="module">
+/* Firebase 웹 앱 설정값(공개되어도 안전한 값입니다. 접근 통제는 Firestore 보안 규칙이 담당합니다) */
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA0pxfiS6Db8ZWOFCL94u6lEGvqzphcGQQ",
+  authDomain: "nanaland-bangsel.firebaseapp.com",
+  projectId: "nanaland-bangsel",
+  appId: "1:822973808387:web:ac6a60a9230c7957fb7336"
+};
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut,
+         createUserWithEmailAndPassword, signInWithEmailAndPassword, sendEmailVerification, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, doc, getDoc, collection, getDocs, query, orderBy, limit, startAfter, documentId }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const $ = (id) => document.getElementById(id);
+const msg = (t, ok) => { $('msg').textContent = t || ''; $('msg').className = 'msg' + (ok ? ' ok' : ''); };
+const progress = (p) => { $('bar').style.display = 'block'; $('barI').style.width = Math.round(p * 100) + '%'; };
+
+const app = initializeApp(FIREBASE_CONFIG);
+const auth = getAuth(app);
+const db = getFirestore(app);
+let started = false;
+
+/* ---------- IndexedDB 캐시(버전이 같으면 재다운로드 생략) ---------- */
+const idb = () => new Promise((res, rej) => { const r = indexedDB.open('sale-cache', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+const idbGet = async (k) => { try { const d = await idb(); return await new Promise((res) => { const q = d.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => res(q.result); q.onerror = () => res(null); }); } catch { return null; } };
+const idbSet = async (k, v) => { try { const d = await idb(); await new Promise((res) => { const t = d.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = res; t.onerror = res; }); } catch {} };
+
+async function gunzipToText(blob) {
+  const stream = blob.stream().pipeThrough(new DecompressionStream('gzip'));
+  return await new Response(stream).text();
+}
+
+async function loadApp(user) {
+  if (started) return; started = true;
+  $('login').style.display = 'none';
+  msg('구매 정보를 확인하고 있습니다…', true);
+  const email = (user.email || '').toLowerCase();
+
+  let meta;
+  try { meta = (await getDoc(doc(db, 'content', 'meta'))).data(); }
+  catch (e) { return denied(); }
+  if (!meta) return denied();
+
+  let blob = null;
+  const cached = await idbGet('app');
+  if (cached && cached.v === meta.v) { blob = cached.blob; progress(1); }
+  else {
+    msg('앱을 내려받고 있습니다(최초 1회, 약 ' + (meta.size / 1e6).toFixed(1) + 'MB)…', true);
+    const parts = []; let last = null;
+    while (parts.length < meta.n) {
+      const q = last ? query(collection(db, 'content'), orderBy(documentId()), startAfter(last), limit(3))
+                     : query(collection(db, 'content'), orderBy(documentId()), limit(3));
+      let snap;
+      try { snap = await getDocs(q); } catch (e) { return denied(); }
+      if (snap.empty) break;
+      for (const d of snap.docs) { last = d; if (d.id === 'meta') continue; parts.push({ i: d.data().i, b: d.data().data.toUint8Array() }); }
+      progress(parts.length / meta.n);
+    }
+    if (parts.length !== meta.n) { started = false; $('login').style.display = ''; return msg('앱 조각이 일부만 도착했습니다. 잠시 후 새로고침해 주세요.'); }
+    parts.sort((a, b) => a.i - b.i);
+    blob = new Blob(parts.map(p => p.b), { type: 'application/gzip' });
+    await idbSet('app', { v: meta.v, blob });
+  }
+
+  msg('앱을 여는 중입니다…', true);
+  const html = await gunzipToText(blob);
+  window.__BUYER_EMAIL = email;
+  try { sessionStorage.setItem('__buyer', email); } catch {}
+  document.open(); document.write(html); document.close();
+}
+
+function denied() {
+  started = false;
+  $('login').style.display = '';
+  $('bar').style.display = 'none';
+  msg('이 계정은 이용 권한이 없거나 이용 기간이 만료되었습니다.\n구매 시 등록한 이메일로 로그인했는지 확인해 주세요.\n(문의: 스마트스토어 문의)');
+  signOut(auth).catch(() => {});
+}
+
+/* ---------- 로그인 ---------- */
+$('gBtn').onclick = async () => {
+  msg('');
+  try { await signInWithPopup(auth, new GoogleAuthProvider()); }
+  catch (e) { if (e.code !== 'auth/popup-closed-by-user') msg('로그인에 실패했습니다. (' + (e.code || e.message) + ')'); }
+};
+
+const emailPw = () => ({ email: $('emailIn').value.trim().toLowerCase(), pw: $('pwIn').value });
+const okEmail = (e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e);
+const errKo = (e) => ({ 'auth/email-already-in-use': '이미 가입된 이메일입니다. 로그인해 주세요.', 'auth/invalid-credential': '이메일 또는 비밀번호가 올바르지 않습니다.',
+  'auth/weak-password': '비밀번호는 6자 이상이어야 합니다.', 'auth/too-many-requests': '시도가 너무 많습니다. 잠시 후 다시 시도해 주세요.' }[e.code] || ('실패했습니다. (' + (e.code || e.message) + ')'));
+
+$('sBtn').onclick = async () => {
+  const { email, pw } = emailPw();
+  if (!okEmail(email)) return msg('이메일 주소를 확인해 주세요.');
+  try {
+    const c = await createUserWithEmailAndPassword(auth, email, pw);
+    await sendEmailVerification(c.user);
+    msg('인증 메일을 보냈습니다. 메일함(스팸함 포함)에서 인증 링크를 누른 뒤, 이 화면에서 [이메일로 로그인]을 눌러 주세요.', true);
+    signOut(auth).catch(() => {});
+  } catch (e) { msg(errKo(e)); }
+};
+
+$('lBtn').onclick = async () => {
+  const { email, pw } = emailPw();
+  if (!okEmail(email) || !pw) return msg('이메일과 비밀번호를 입력해 주세요.');
+  try {
+    const c = await signInWithEmailAndPassword(auth, email, pw);
+    await c.user.reload();
+    if (!c.user.emailVerified) {
+      await sendEmailVerification(c.user).catch(() => {});
+      signOut(auth).catch(() => {});
+      return msg('이메일 인증이 아직 완료되지 않았습니다. 인증 메일을 다시 보냈으니 링크를 누른 뒤 다시 로그인해 주세요.');
+    }
+    await c.user.getIdToken(true); // 인증 완료 상태가 토큰에 반영되도록 갱신
+    loadApp(c.user);
+  } catch (e) { msg(errKo(e)); }
+};
+
+$('rBtn').onclick = async () => {
+  const { email } = emailPw();
+  if (!okEmail(email)) return msg('이메일 주소를 입력해 주세요.');
+  try { await sendPasswordResetEmail(auth, email); msg('비밀번호 재설정 메일을 보냈습니다.', true); } catch (e) { msg(errKo(e)); }
+};
+
+onAuthStateChanged(auth, (u) => { if (u && u.emailVerified) loadApp(u); });
+</script>
+</body>
+</html>

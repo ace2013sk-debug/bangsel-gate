@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>판매자 관리 · 뱅셀 가계부</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:24px;background:#f3f4f6;font-family:"Pretendard","Malgun Gothic",sans-serif;color:#1f2937}
+  .wrap{max-width:860px;margin:0 auto}
+  .card{background:#fff;border:3px solid #111;border-radius:16px;box-shadow:5px 5px 0 #111;padding:20px;margin-bottom:20px}
+  h1{font-size:20px;margin:0 0 12px} h2{font-size:16px;margin:0 0 10px}
+  button,input,select{font:inherit;padding:9px 12px;border-radius:9px;border:2px solid #111}
+  button{background:#facc15;font-weight:700;cursor:pointer} button.d{background:#fecaca} button.g{background:#fff}
+  button:disabled{opacity:.5;cursor:wait}
+  table{border-collapse:collapse;width:100%;font-size:14px} th,td{border-bottom:1px solid #e5e7eb;padding:8px;text-align:left}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}
+  .msg{font-size:13px;margin-top:8px;white-space:pre-line;color:#047857} .msg.e{color:#b91c1c}
+  .bar{height:10px;border:2px solid #111;border-radius:6px;overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;width:0;background:#4f46e5}
+  .tag{padding:2px 8px;border-radius:999px;font-size:12px;border:1.5px solid #111}.on{background:#bbf7d0}.off{background:#e5e7eb}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="card" id="loginCard">
+    <h1>판매자 관리</h1>
+    <p style="margin:0 0 10px;font-size:14px">판매자 Google 계정으로 로그인해 주세요. (다른 계정은 사용할 수 없습니다)</p>
+    <button id="gBtn">Google 로그인</button>
+    <div class="msg e" id="loginMsg"></div>
+  </div>
+
+  <div id="panel" style="display:none">
+    <div class="card">
+      <h1>판매자 관리 <span id="who" style="font-size:13px;font-weight:400"></span></h1>
+      <button class="g" id="outBtn">로그아웃</button>
+    </div>
+
+    <div class="card">
+      <h2>1. 판매본 업로드</h2>
+      <div style="font-size:13px;color:#4b5563">판매본 HTML 파일을 선택하면 압축·분할해 올립니다. 구매자는 다음 접속부터 새 버전을 받습니다.</div>
+      <div class="row"><input type="file" id="file" accept=".html,text/html"><button id="upBtn">업로드</button></div>
+      <div class="bar" id="upBar" style="display:none"><i id="upBarI"></i></div>
+      <div class="msg" id="upMsg"></div>
+      <div style="font-size:13px;margin-top:8px" id="curVer"></div>
+    </div>
+
+    <div class="card">
+      <h2>2. 구매자 등록</h2>
+      <div class="row">
+        <input id="em" type="email" placeholder="구매자 이메일" style="flex:1;min-width:220px">
+        <input id="days" type="number" min="1" value="30" style="width:90px"> 일
+        <button id="addBtn">등록(오늘부터)</button>
+        <button class="g" id="extBtn">연장(만료일 기준)</button>
+      </div>
+      <div class="msg" id="byMsg"></div>
+      <div class="row"><button class="g" id="refBtn">목록 새로고침</button><span id="cnt" style="font-size:13px"></span></div>
+      <table><thead><tr><th>이메일</th><th>상태</th><th>만료일(KST)</th><th></th></tr></thead><tbody id="tb"></tbody></table>
+    </div>
+  </div>
+</div>
+
+<script type="module">
+const FIREBASE_CONFIG = {
+  apiKey: "AIzaSyA0pxfiS6Db8ZWOFCL94u6lEGvqzphcGQQ",
+  authDomain: "nanaland-bangsel.firebaseapp.com",
+  projectId: "nanaland-bangsel",
+  appId: "1:822973808387:web:ac6a60a9230c7957fb7336"
+};
+const OWNER = 'ace2013sk@gmail.com';
+
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, Bytes, Timestamp, serverTimestamp }
+  from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+
+const $ = (id) => document.getElementById(id);
+const say = (id, t, err) => { $(id).textContent = t || ''; $(id).className = 'msg' + (err ? ' e' : ''); };
+const app = initializeApp(FIREBASE_CONFIG), auth = getAuth(app), db = getFirestore(app);
+const fmt = (d) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
+
+$('gBtn').onclick = async () => { say('loginMsg', ''); try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { say('loginMsg', '로그인 실패: ' + (e.code || e.message), true); } };
+$('outBtn').onclick = () => signOut(auth);
+
+onAuthStateChanged(auth, (u) => {
+  if (u && (u.email || '').toLowerCase() === OWNER && u.emailVerified) {
+    $('loginCard').style.display = 'none'; $('panel').style.display = ''; $('who').textContent = '· ' + u.email;
+    loadVer(); loadBuyers();
+  } else {
+    $('panel').style.display = 'none'; $('loginCard').style.display = '';
+    if (u) { say('loginMsg', '판매자 계정이 아닙니다: ' + u.email, true); signOut(auth); }
+  }
+});
+
+async function loadVer() {
+  try { const m = (await getDoc(doc(db, 'content', 'meta'))).data();
+    $('curVer').textContent = m ? `현재 올라간 버전: ${m.v} · 압축 ${(m.size/1e6).toFixed(1)}MB · ${m.n}조각 · ${m.at ? fmt(m.at.toDate()) + ' KST' : ''}` : '아직 올라간 판매본이 없습니다.';
+  } catch (e) { $('curVer').textContent = '버전 조회 실패: ' + (e.code || e.message); }
+}
+
+$('upBtn').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return say('upMsg', 'HTML 파일을 선택해 주세요.', true);
+  $('upBtn').disabled = true; $('upBar').style.display = 'block';
+  try {
+    say('upMsg', '압축 중…');
+    const gz = new Uint8Array(await new Response(f.stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+    const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', gz))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
+    const CH = 900 * 1000, n = Math.ceil(gz.length / CH);
+    say('upMsg', `원본 ${(f.size/1e6).toFixed(1)}MB → 압축 ${(gz.length/1e6).toFixed(1)}MB, ${n}조각. 기존 조각 정리 중…`);
+    for (const d of (await getDocs(collection(db, 'content'))).docs) await deleteDoc(d.ref);
+    for (let i = 0; i < n; i++) {
+      await setDoc(doc(db, 'content', 'c' + String(i).padStart(3, '0')), { i, v: hash, data: Bytes.fromUint8Array(gz.subarray(i * CH, (i + 1) * CH)) });
+      $('upBarI').style.width = Math.round((i + 1) / n * 100) + '%'; say('upMsg', `저장 ${i + 1}/${n}`);
+    }
+    await setDoc(doc(db, 'content', 'meta'), { v: hash, n, size: gz.length, rawSize: f.size, at: serverTimestamp() });
+    say('upMsg', `완료 · 버전 ${hash}`); loadVer();
+  } catch (e) { say('upMsg', '업로드 실패: ' + (e.code || e.message), true); }
+  $('upBtn').disabled = false;
+};
+
+async function loadBuyers() {
+  try {
+    const s = await getDocs(collection(db, 'buyers')), now = new Date();
+    const rows = s.docs.map(d => ({ id: d.id, e: d.data().expiresAt.toDate() })).sort((a, b) => a.e - b.e);
+    $('tb').innerHTML = '';
+    rows.forEach(r => {
+      const tr = document.createElement('tr'), on = r.e > now;
+      tr.innerHTML = `<td></td><td><span class="tag ${on ? 'on' : 'off'}">${on ? '이용중' : '만료'}</span></td><td>${fmt(r.e)}</td><td><button class="d">삭제</button></td>`;
+      tr.children[0].textContent = r.id;
+      tr.querySelector('button').onclick = async () => { if (confirm(r.id + ' 계정을 삭제(즉시 차단)할까요?')) { await deleteDoc(doc(db, 'buyers', r.id)); loadBuyers(); } };
+      $('tb').appendChild(tr);
+    });
+    $('cnt').textContent = `총 ${rows.length}명 (이용중 ${rows.filter(r => r.e > now).length})`;
+  } catch (e) { say('byMsg', '목록 조회 실패: ' + (e.code || e.message), true); }
+}
+$('refBtn').onclick = loadBuyers;
+
+async function setBuyer(extend) {
+  const email = $('em').value.trim().toLowerCase(), days = parseInt($('days').value, 10);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || !(days > 0)) return say('byMsg', '이메일과 일수를 확인해 주세요.', true);
+  try {
+    const ref = doc(db, 'buyers', email), snap = await getDoc(ref);
+    let base = new Date();
+    if (extend && snap.exists()) { const cur = snap.data().expiresAt.toDate(); if (cur > base) base = cur; }
+    const exp = new Date(base.getTime() + days * 86400000);
+    await setDoc(ref, { expiresAt: Timestamp.fromDate(exp), updatedAt: serverTimestamp(), ...(snap.exists() ? {} : { createdAt: serverTimestamp() }) }, { merge: true });
+    say('byMsg', `${email} → 만료 ${fmt(exp)} KST`); $('em').value = ''; loadBuyers();
+  } catch (e) { say('byMsg', '저장 실패: ' + (e.code || e.message), true); }
+}
+$('addBtn').onclick = () => setBuyer(false);
+$('extBtn').onclick = () => setBuyer(true);
+</script>
+</body>
+</html>
