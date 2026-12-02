@@ -71,7 +71,7 @@ const FIREBASE_CONFIG = {
 const OWNER = 'ace2013sk@gmail.com';
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
-import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
+import { getAuth, GoogleAuthProvider, signInWithPopup, onAuthStateChanged, signOut, setPersistence, browserLocalPersistence } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
 import { getFirestore, doc, getDoc, setDoc, deleteDoc, collection, getDocs, Bytes, Timestamp, serverTimestamp }
   from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
@@ -80,7 +80,7 @@ const say = (id, t, err) => { $(id).textContent = t || ''; $(id).className = 'ms
 const app = initializeApp(FIREBASE_CONFIG), auth = getAuth(app), db = getFirestore(app);
 const fmt = (d) => new Date(d.getTime() + 9 * 3600000).toISOString().slice(0, 16).replace('T', ' ');
 
-$('gBtn').onclick = async () => { say('loginMsg', ''); try { await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { say('loginMsg', '로그인 실패: ' + (e.code || e.message), true); } };
+$('gBtn').onclick = async () => { say('loginMsg', ''); try { await setPersistence(auth, browserLocalPersistence); await signInWithPopup(auth, new GoogleAuthProvider()); } catch (e) { say('loginMsg', '로그인 실패: ' + (e.code || e.message), true); } };
 $('outBtn').onclick = () => signOut(auth);
 
 onAuthStateChanged(auth, (u) => {
@@ -89,7 +89,7 @@ onAuthStateChanged(auth, (u) => {
     loadVer(); loadBuyers();
   } else {
     $('panel').style.display = 'none'; $('loginCard').style.display = '';
-    if (u) { say('loginMsg', '판매자 계정이 아닙니다: ' + u.email, true); signOut(auth); }
+    if (u) { say('loginMsg', '판매자 계정이 아닙니다: ' + u.email, true); }
   }
 });
 
