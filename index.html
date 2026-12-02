@@ -107,7 +107,10 @@ async function loadApp(user) {
   msg('앱을 여는 중입니다…', true);
   const html = await gunzipToText(blob);
   window.__BUYER_EMAIL = email;
-  try { sessionStorage.setItem('__buyer', email); } catch {}
+  try {
+    sessionStorage.setItem('__buyer', email);
+    sessionStorage.setItem('__buyerToken', await user.getIdToken());
+  } catch {}
   document.open(); document.write(html); document.close();
 }
 
