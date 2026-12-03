@@ -124,12 +124,13 @@ $('upBtn').onclick = async () => {
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', gz))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
     const CH = 900 * 1000, n = Math.ceil(gz.length / CH);
     say('upMsg', `원본 ${(f.size/1e6).toFixed(1)}MB → 압축 ${(gz.length/1e6).toFixed(1)}MB, ${n}조각. 기존 조각 정리 중…`);
-    for (const d of (await getDocs(collection(db, 'content'))).docs) await deleteDoc(d.ref);
+    const retry = async (fn, tries = 4) => { let last; for (let i = 0; i < tries; i++) { try { return await fn(); } catch (e) { last = e; await new Promise(r => setTimeout(r, 1200 * (i + 1))); } } throw last; };
+    for (const d of (await retry(() => getDocs(collection(db, 'content')))).docs) await retry(() => deleteDoc(d.ref));
     for (let i = 0; i < n; i++) {
-      await setDoc(doc(db, 'content', 'c' + String(i).padStart(3, '0')), { i, v: hash, data: Bytes.fromUint8Array(gz.subarray(i * CH, (i + 1) * CH)) });
+      await retry(() => setDoc(doc(db, 'content', 'c' + String(i).padStart(3, '0')), { i, v: hash, data: Bytes.fromUint8Array(gz.subarray(i * CH, (i + 1) * CH)) }));
       $('upBarI').style.width = Math.round((i + 1) / n * 100) + '%'; say('upMsg', `저장 ${i + 1}/${n}`);
     }
-    await setDoc(doc(db, 'content', 'meta'), { v: hash, n, size: gz.length, rawSize: f.size, at: serverTimestamp() });
+    await retry(() => setDoc(doc(db, 'content', 'meta'), { v: hash, n, size: gz.length, rawSize: f.size, at: serverTimestamp() }));
     say('upMsg', `완료 · 버전 ${hash}`); loadVer();
   } catch (e) { say('upMsg', '업로드 실패: ' + (e.code || e.message), true); }
   $('upBtn').disabled = false;
