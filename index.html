@@ -109,7 +109,9 @@ async function loadApp(user) {
   window.__BUYER_EMAIL = email;
   try {
     sessionStorage.setItem('__buyer', email);
-    sessionStorage.setItem('__buyerToken', await user.getIdToken());
+    const buyerToken = await user.getIdToken();
+    sessionStorage.setItem('__buyerToken', buyerToken);
+    localStorage.setItem('__buyerToken', buyerToken);
   } catch {}
   document.open(); document.write(html); document.close();
 }
