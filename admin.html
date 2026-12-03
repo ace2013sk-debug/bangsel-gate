@@ -122,7 +122,7 @@ $('upBtn').onclick = async () => {
     } else { throw new Error('HTML 파일 1개 또는 .gz.part 파일 묶음만 올릴 수 있습니다.'); }
     const f = { size: rawSize };
     const hash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', gz))).map(b => b.toString(16).padStart(2, '0')).join('').slice(0, 16);
-    const CH = 900 * 1000, n = Math.ceil(gz.length / CH);
+    const CH = 500 * 1000, n = Math.ceil(gz.length / CH);
     say('upMsg', `원본 ${(f.size/1e6).toFixed(1)}MB → 압축 ${(gz.length/1e6).toFixed(1)}MB, ${n}조각. 기존 조각 정리 중…`);
     const retry = async (fn, tries = 4) => { let last; for (let i = 0; i < tries; i++) { try { return await fn(); } catch (e) { last = e; await new Promise(r => setTimeout(r, 1200 * (i + 1))); } } throw last; };
     for (const d of (await retry(() => getDocs(collection(db, 'content')))).docs) await retry(() => deleteDoc(d.ref));
